@@ -155,12 +155,14 @@
     "prompt_display_time": 10,
     "debug_display_time": 15,
 
-    "verse_font": "arial",
-    "verse_font_size": 72,
+    "verse_font": "fonts/EBGaramond.ttf",
+    "verse_font_size": 56,
+    "verse_font_min_size": 40,
     "verse_line_spacing": 10,
-    "status_font": "arial",
-    "status_heading1_size": 200,
-    "status_heading2_size": 50,
+    "verse_margin": 64,
+    "status_font": "fonts/Inter.ttf",
+    "status_heading1_size": 64,
+    "status_heading2_size": 26,
     "status_status_size": 100,
     "status_detail_size": 40,
 
@@ -179,9 +181,9 @@
         "moderating": "The moderator gave it a thumbs-down!",
         "painting": "The paintbrush slipped!"
     },
-    "prompt_font": "arial",
+    "prompt_font": "fonts/EBGaramond.ttf",
     "prompt_font_size": 48,
-    "debug_font": "arial",
+    "debug_font": "fonts/Inter.ttf",
     "debug_font_size": 12,
 
     "dynamic_speech_lines": true,

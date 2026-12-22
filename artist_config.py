@@ -209,6 +209,8 @@ class AppConfig:
     sfw_safety_clause: str | None = None
     status_steps: dict = field(default_factory=dict)
     failure_reasons: dict = field(default_factory=dict)
+    verse_font_min_size: int = 40
+    verse_margin: int = 64
 
 
 @dataclass
@@ -260,6 +262,7 @@ _KNOWN_CONFIG_KEYS: set[str] = {
     "use_art_styles", "art_styles",
     "display_width", "display_height", "horiz_margin", "vert_margin",
     "verse_font", "verse_font_size", "verse_line_spacing",
+    "verse_font_min_size", "verse_margin",
     "status_font", "status_heading1_size", "status_heading2_size", "status_status_size",
     "prompt_font", "prompt_font_size", "prompt_display_time", "qr_display_time",
     "input_sample_rate", "max_recording_time", "transcriber_model",
@@ -631,6 +634,8 @@ def load_config(path: str, local_path: str | None = None) -> AppConfig | None:
         sfw_safety_clause=sfw_safety_clause,
         status_steps=config.get("status_steps", {}),
         failure_reasons=config.get("failure_reasons", {}),
+        verse_font_min_size=config.get("verse_font_min_size", 40),
+        verse_margin=config.get("verse_margin", 64),
         openai_api_key=openai_api_key,
         azure_speech_region=azure_speech_region,
         azure_speech_key=azure_speech_key,

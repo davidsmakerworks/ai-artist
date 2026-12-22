@@ -39,6 +39,12 @@ python main.py [--config config.json] [--local-config config-local.json] [--env-
 
 `artist.sh` runs `main.py` with the interpreter from `venv/` on Linux.
 
+## Display appearance
+
+Font settings (`verse_font`, `status_font`, `prompt_font`, `debug_font`) accept either a path to a `.ttf`/`.otf` file, relative to the application directory, or the name of an installed system font. EB Garamond and Inter are bundled in `fonts/` under the SIL Open Font License.
+
+Verses are drawn at `verse_font_size` and shrink as far as `verse_font_min_size` (default `40`) to keep each line whole; beyond that, long lines wrap with a hanging indent. Text only goes below the minimum if a verse is too tall for the screen. `verse_margin` (default `64`) is the minimum space on either side of the verse.
+
 ## Content safety
 
 `sfw_mode` (default `true`) appends `sfw_safety_clause` to every character's system prompt; startup fails if `sfw_mode` is on and the clause is empty. Independently of `sfw_mode`, every verse and final image prompt is checked with the OpenAI Moderation API, and a flagged result aborts the creation.

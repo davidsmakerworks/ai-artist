@@ -59,13 +59,15 @@ import qrcode
 from pygame.locals import *
 
 from artist_classes import (
+    BACKGROUND_COLOR,
     ArtistCanvas,
     ArtistCreation,
     StatusScreen,
     draw_hourglass_indicator,
+    draw_overlay,
     get_debug_log_surface,
-    get_emotional_state_surface,
-    get_prompt_surface,
+    get_qr_panel,
+    get_text_panel,
     show_status_screen,
 )
 from artist_config import AppConfig, AppState, ButtonConfig, CharacterConfig, UserAction, load_config
@@ -97,7 +99,7 @@ def init_display(width: int, height: int) -> pygame.Surface:
 
     surface = pygame.display.set_mode((width, height), pygame.FULLSCREEN)
 
-    surface.fill(pygame.Color("black"))
+    surface.fill(BACKGROUND_COLOR)
 
     pygame.display.update()
 
@@ -370,22 +372,22 @@ def wait_for_action(
                 logger.debug("Manual daydream request refused.")
         elif user_action == UserAction.SHOW_PROMPT:
             if state.base_file_name:
-                prompt_surface = get_prompt_surface(
-                    prompt=state.user_prompt,
-                    prompt_source=(
-                        "User prompt" if not state.daydream else "A.R.T.I.S.T. Daydream"
-                    ),
-                    width=int(cfg.display_width * 0.75),
-                    height=int(cfg.display_height * 0.4),
+                prompt_panel = get_text_panel(
+                    label="Prompt",
+                    text=state.user_prompt,
+                    width=int(cfg.display_width * 0.6),
+                    max_height=int(cfg.display_height * 0.8),
                     font_name=cfg.prompt_font,
                     font_size=cfg.prompt_font_size,
+                    label_font_name=cfg.status_font,
+                    footer=(
+                        "From a visitor"
+                        if not state.daydream
+                        else "From an A.R.T.I.S.T. daydream"
+                    ),
                 )
 
-                x_pos = int((cfg.display_width - prompt_surface.get_width()) / 2)
-                y_pos = int((cfg.display_height - prompt_surface.get_height()) / 2)
-
-                disp_surface.blit(prompt_surface, (x_pos, y_pos))
-                pygame.display.update()
+                draw_overlay(disp_surface, prompt_panel)
                 time.sleep(cfg.prompt_display_time)
                 disp_surface.blit(artist_canvas.surface, (0, 0))
                 pygame.display.update()
@@ -404,13 +406,13 @@ def wait_for_action(
                 # an actual file on disk
                 qr_surf = pygame.image.load(qr_img_data, "qr.png")
 
-                qr_width = qr_surf.get_width()
-                qr_height = qr_surf.get_height()
-                qr_x_pos = (cfg.display_width - qr_width) // 2
-                qr_y_pos = (cfg.display_height - qr_height) // 2
+                qr_panel = get_qr_panel(
+                    qr_surface=qr_surf,
+                    caption="Scan to take this home",
+                    font_name=cfg.prompt_font,
+                )
 
-                disp_surface.blit(qr_surf, (qr_x_pos, qr_y_pos))
-                pygame.display.update()
+                draw_overlay(disp_surface, qr_panel)
                 time.sleep(cfg.qr_display_time)
                 disp_surface.blit(artist_canvas.surface, (0, 0))
                 pygame.display.update()
@@ -418,17 +420,16 @@ def wait_for_action(
                 # Don't return after QR has been shown since no further action is required
         elif user_action == UserAction.SHOW_EMOTIONAL_STATE:
             if state.emotional_state:
-                es_surface = get_emotional_state_surface(
-                    emotional_state=state.emotional_state,
-                    width=int(cfg.display_width * 0.75),
-                    height=int(cfg.display_height * 0.4),
+                es_panel = get_text_panel(
+                    label="Emotional state",
+                    text=state.emotional_state,
+                    width=int(cfg.display_width * 0.6),
+                    max_height=int(cfg.display_height * 0.8),
                     font_name=cfg.prompt_font,
                     font_size=cfg.prompt_font_size,
+                    label_font_name=cfg.status_font,
                 )
-                x_pos = int((cfg.display_width - es_surface.get_width()) / 2)
-                y_pos = int((cfg.display_height - es_surface.get_height()) / 2)
-                disp_surface.blit(es_surface, (x_pos, y_pos))
-                pygame.display.update()
+                draw_overlay(disp_surface, es_panel)
                 time.sleep(cfg.prompt_display_time)
                 disp_surface.blit(artist_canvas.surface, (0, 0))
                 pygame.display.update()
@@ -1440,6 +1441,8 @@ def main() -> None:
         verse_font_name=cfg.verse_font,
         verse_font_max_size=cfg.verse_font_size,
         verse_line_spacing=cfg.verse_line_spacing,
+        verse_font_min_size=cfg.verse_font_min_size,
+        verse_margin=cfg.verse_margin,
     )
 
     logger.debug("Initializing status screen...")
@@ -1451,7 +1454,7 @@ def main() -> None:
         heading2_size=cfg.status_heading2_size,
         status_size=cfg.status_status_size,
         status_detail_size=cfg.status_detail_size,
-        vert_margin=cfg.vert_margin,
+        message_font_name=cfg.verse_font,
     )
 
     logger.debug("Loading recent creations...")

@@ -3,6 +3,7 @@
 *.txt
 
 !requirements.txt
+!fonts/*.txt
 
 cache/
 output/

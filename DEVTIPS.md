@@ -11,7 +11,7 @@ The system has a clear separation between four layers:
 **Service wrappers** (`artist_speech.py`, `artist_storage.py`, `artist_moderator.py`, `audio_tools.py`) — thin, focused classes that talk to one external API or device. These generally have no business logic. `audio_tools.py` contains `AudioRecorder` and `AudioPlayer` (both built on `sounddevice`) plus `Transcriber`, which wraps the OpenAI Whisper API for speech-to-text. `artist_moderator.py` wraps the OpenAI Moderation API (`omni-moderation-latest`).
 
 **Display & image generation** — split across two files:
-- `artist_classes.py` — pygame canvas and surface rendering: `ArtistCanvas`, `StatusScreen`, `ArtistCreation`, and the module-level surface functions (`get_prompt_surface`, `get_emotional_state_surface`, `get_debug_log_surface`, `draw_hourglass_indicator`, `show_status_screen`).
+- `artist_classes.py` — pygame canvas and surface rendering: `ArtistCanvas`, `StatusScreen`, `ArtistCreation`, and the module-level surface functions (`get_text_panel`, `get_qr_panel`, `draw_overlay`, `get_debug_log_surface`, `draw_hourglass_indicator`, `show_status_screen`). The shared color palette is defined at the top of the file, and all fonts load through `get_font()`.
 - `artist_painters.py` — image generator classes that make network calls: `GptImage1Creator`, `FalImageCreator`. All share a `generate_image_data(prompt) -> bytes` interface.
 
 **Application logic** (`main.py`) — the creation pipeline, event loop, factory functions (`create_painter`, `create_chat_character`), and recents persistence. At ~1510 lines it's still the largest file but now focused on orchestration.

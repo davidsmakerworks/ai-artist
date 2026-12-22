@@ -22,11 +22,92 @@
 
 import logging
 
+from functools import lru_cache
+from pathlib import Path
+
 import pygame
 
 from log_config import get_logger_name
 
 logger = logging.getLogger(get_logger_name())
+
+# Shared palette
+BACKGROUND_COLOR = (18, 18, 20)
+TEXT_COLOR = (236, 231, 223)
+MUTED_COLOR = (154, 149, 141)
+ACCENT_COLOR = (201, 169, 110)
+PANEL_COLOR = (28, 28, 32, 250)
+PANEL_BORDER_COLOR = (62, 60, 58)
+DIM_COLOR = (8, 8, 10, 185)
+
+PANEL_PADDING = 56
+PANEL_RADIUS = 24
+LABEL_SIZE = 24
+LABEL_SPACING = 5
+CAPTION_SIZE = 40
+
+
+@lru_cache(maxsize=128)
+def get_font(name: str, size: int) -> pygame.font.Font:
+    """
+    Load a font by name and size.
+
+    Names ending in .ttf or .otf are font files, resolved relative to this
+    module's directory. Anything else is treated as a system font name.
+    """
+    if name.lower().endswith((".ttf", ".otf")):
+        font_path = Path(__file__).resolve().parent / name
+        try:
+            return pygame.font.Font(str(font_path), size)
+        except (OSError, pygame.error) as e:
+            logger.error(f"Could not load font {font_path}, using default font: {e}")
+            return pygame.font.Font(None, size)
+
+    return pygame.font.SysFont(name, size)
+
+
+def wrap_text(
+    font: pygame.font.Font, text: str, max_width: int, hanging_indent: int = 0
+) -> list[str]:
+    """
+    Word-wrap text to max_width pixels. Lines after the first are given
+    hanging_indent fewer pixels, to leave room for the caller to indent them.
+    """
+    lines = []
+    line = ""
+
+    for word in text.split():
+        candidate = f"{line} {word}" if line else word
+        available_width = max_width - (hanging_indent if lines else 0)
+
+        if line and font.size(candidate)[0] > available_width:
+            lines.append(line)
+            line = word
+        else:
+            line = candidate
+
+    lines.append(line)
+
+    return lines
+
+
+def render_spaced_text(
+    font: pygame.font.Font, text: str, color: tuple, spacing: int
+) -> pygame.Surface:
+    """
+    Render text with extra spacing between letters.
+    """
+    glyphs = [font.render(char, True, color) for char in text]
+    width = sum(g.get_width() for g in glyphs) + spacing * (len(glyphs) - 1)
+
+    surface = pygame.Surface((width, font.get_linesize()), pygame.SRCALPHA)
+
+    x_pos = 0
+    for glyph in glyphs:
+        surface.blit(glyph, (x_pos, 0))
+        x_pos += glyph.get_width() + spacing
+
+    return surface
 
 
 class ArtistCreation:
@@ -63,6 +144,8 @@ class ArtistCanvas:
         verse_font_name: str,
         verse_font_max_size: int,
         verse_line_spacing: int,
+        verse_font_min_size: int,
+        verse_margin: int,
     ) -> None:
         self._width = width
         self._height = height
@@ -73,97 +156,111 @@ class ArtistCanvas:
         self._verse_font_name = verse_font_name
         self._verse_font_max_size = verse_font_max_size
         self._verse_line_spacing = verse_line_spacing
+        self._verse_font_min_size = min(verse_font_min_size, verse_font_max_size)
+        self._verse_margin = verse_margin
 
         self._surface = pygame.Surface(size=(width, height))
+        self.clear()
 
-    def _get_verse_font_size(self, verse_lines: list[str], max_verse_width: int) -> int:
-        font_obj = pygame.font.SysFont(self._verse_font_name, self._verse_font_max_size)
-        longest_line = ""
-        longest_line_size = 0
+    def _layout_verse(
+        self, verse_lines: list[str], font_size: int, max_width: int
+    ) -> tuple[list[tuple[str, int, int]], int, int, bool]:
+        """
+        Lay out the verse at the given font size.
 
-        # Need to check pizel size of each line to account for
-        # proprtional fonts. Assumes that size scales linearly.
-        for line in verse_lines:
-            text_size = font_obj.size(line)
-            if text_size[0] > longest_line_size:
-                longest_line_size = text_size[0]
-                longest_line = line
+        Returns a list of (text, x offset, y offset) rows, the width and height
+        of the whole block, and whether any line had to be wrapped.
+        """
+        font = get_font(self._verse_font_name, font_size)
+        row_height = font.get_linesize() + self._verse_line_spacing
+        # Continuation lines are indented so they don't read as new lines of verse
+        indent = font_size
 
-        font_size = self._verse_font_max_size
-        will_fit = False
+        rows = []
+        block_width = 0
+        y_pos = 0
+        wrapped = False
 
-        while not will_fit:
-            font_obj = pygame.font.SysFont(self._verse_font_name, font_size)
+        for verse_line in verse_lines:
+            if not verse_line:
+                # Stanza break
+                y_pos += row_height * 2 // 3
+                continue
 
-            text_size = font_obj.size(longest_line)
+            parts = wrap_text(font, verse_line, max_width, hanging_indent=indent)
 
-            if text_size[0] < max_verse_width:
-                will_fit = True
-            else:
-                font_size -= 2
+            if len(parts) > 1:
+                wrapped = True
 
-        return font_size
+                # Narrow the wrap for as long as it doesn't add another line, so
+                # that a single word isn't left stranded on the last one
+                for width in range(max_width - 10, max_width // 2, -10):
+                    balanced = wrap_text(font, verse_line, width, hanging_indent=indent)
+                    if len(balanced) > len(parts):
+                        break
+                    parts = balanced
 
-    def _get_verse_total_height(
-        self, verse_lines: list[str], verse_font_size: int
-    ) -> int:
-        font_obj = pygame.font.SysFont(self._verse_font_name, verse_font_size)
+            for i, part in enumerate(parts):
+                x_pos = indent if i > 0 else 0
+                rows.append((part, x_pos, y_pos))
+                block_width = max(block_width, x_pos + font.size(part)[0])
+                y_pos += row_height
 
-        total_height = 0
-
-        for line in verse_lines:
-            text_size = font_obj.size(line)
-
-            total_height += text_size[1]
-            total_height += self._verse_line_spacing
-
-        total_height -= self._verse_line_spacing
-
-        return total_height
+        return rows, block_width, y_pos - self._verse_line_spacing, wrapped
 
     @property
     def surface(self) -> pygame.Surface:
         return self._surface
 
     def clear(self) -> None:
-        self._surface.fill(color=pygame.Color("black"))
+        self._surface.fill(BACKGROUND_COLOR)
 
     def render_creation(self, creation: ArtistCreation, img_side: str) -> None:
         self.clear()
 
         img_width = creation.img.get_width()
+        column_width = self._width - img_width - self._horiz_margin
 
         if img_side.lower() == "left":
             img_x = self._horiz_margin
-            verse_x = self._horiz_margin + img_width + self._horiz_margin
+            column_x = img_x + img_width
         elif img_side.lower() == "right":
             img_x = self._width - self._horiz_margin - img_width
-            verse_x = self._horiz_margin
+            column_x = 0
         else:
             raise ValueError("img_side must be either 'left' or 'right'")
 
         # Draw the image
         self._surface.blit(source=creation.img, dest=(img_x, self._vert_margin))
 
-        max_verse_width = (self._width - img_width) - (self._horiz_margin * 3)
-        verse_font_size = self._get_verse_font_size(
-            creation.verse_lines, max_verse_width
-        )
+        verse_lines = "\n".join(creation.verse_lines).strip().split("\n")
+        max_width = column_width - self._verse_margin * 2
+        max_height = self._height - self._vert_margin * 2
 
-        total_height = self._get_verse_total_height(
-            creation.verse_lines, verse_font_size
-        )
-        offset = -total_height // 2
-
-        font_obj = pygame.font.SysFont(self._verse_font_name, verse_font_size)
-
-        for line in creation.verse_lines:
-            text_surface = font_obj.render(line, True, pygame.Color("white"))
-            self._surface.blit(
-                source=text_surface, dest=(verse_x, (self._height // 2) + offset)
+        # Shrink slightly to keep lines whole, but wrap long lines rather than
+        # going below the minimum size. Only go smaller if the verse is too tall.
+        font_size = self._verse_font_max_size
+        while True:
+            rows, block_width, block_height, wrapped = self._layout_verse(
+                verse_lines, font_size, max_width
             )
+            too_tall = block_height > max_height
+            can_avoid_wrap = wrapped and font_size > self._verse_font_min_size
 
-            offset += int(total_height / len(creation.verse_lines))
+            if not (too_tall or can_avoid_wrap) or font_size <= 12:
+                break
+
+            font_size -= 2
+
+        font = get_font(self._verse_font_name, font_size)
+        block_x = column_x + (column_width - block_width) // 2
+        block_y = (self._height - block_height) // 2
+
+        for text, x_offset, y_offset in rows:
+            self._surface.blit(
+                font.render(text, True, TEXT_COLOR),
+                (block_x + x_offset, block_y + y_offset),
+            )
 
 
 class StatusScreen:
@@ -181,7 +278,7 @@ class StatusScreen:
         heading2_size: int,
         status_size: int,
         status_detail_size: int,
-        vert_margin: int,
+        message_font_name: str,
     ) -> None:
         self._width = width
         self._height = height
@@ -190,7 +287,7 @@ class StatusScreen:
         self._heading2_size = heading2_size
         self._status_size = status_size
         self._status_detail_size = status_detail_size
-        self._vert_margin = vert_margin
+        self._message_font_name = message_font_name
 
         self._surface = pygame.Surface(size=(width, height))
 
@@ -198,40 +295,47 @@ class StatusScreen:
     def surface(self) -> pygame.Surface:
         return self._surface
 
+    def _blit_centered(self, source: pygame.Surface, y_pos: int) -> None:
+        self._surface.blit(source, ((self._width - source.get_width()) // 2, y_pos))
+
     def render_status(self, text: str, detail: str | None = None) -> None:
-        self._surface.fill(pygame.Color("black"))
+        self._surface.fill(BACKGROUND_COLOR)
 
-        font = pygame.font.SysFont(self._font_name, self._heading1_size)
-        heading1 = "A.R.T.I.S.T."
-        x_pos = int(self._surface.get_width() / 2 - font.size(heading1)[0] / 2)
-        y_pos = self._vert_margin
-        text_surface = font.render(heading1, True, pygame.Color("white"))
-        self._surface.blit(text_surface, (x_pos, y_pos))
+        # Wordmark, tagline, and accent rule
+        font = get_font(self._font_name, self._heading1_size)
+        wordmark = render_spaced_text(
+            font, "A.R.T.I.S.T.", TEXT_COLOR, self._heading1_size // 6
+        )
+        y_pos = self._height // 10
+        self._blit_centered(wordmark, y_pos)
+        y_pos += wordmark.get_height() + self._heading2_size // 2
 
-        heading1_height = font.size(heading1)[1]
+        font = get_font(self._font_name, self._heading2_size)
+        tagline = font.render(
+            "Autonomous Reflective Transformative Intelligence with Sentient Tendencies",
+            True,
+            MUTED_COLOR,
+        )
+        self._blit_centered(tagline, y_pos)
+        y_pos += tagline.get_height() + self._heading2_size
 
-        font = pygame.font.SysFont(self._font_name, self._heading2_size)
-        heading2 = "Autonomous Reflective Transformative Intelligence with Sentient Tendencies"
-        x_pos = int(self._surface.get_width() / 2 - font.size(heading2)[0] / 2)
-        y_pos += heading1_height
-        text_surface = font.render(heading2, True, pygame.Color("white"))
-        self._surface.blit(text_surface, (x_pos, y_pos))
+        rule_width = 96
+        pygame.draw.rect(
+            self._surface,
+            ACCENT_COLOR,
+            ((self._width - rule_width) // 2, y_pos, rule_width, 2),
+        )
 
-        font = pygame.font.SysFont(self._font_name, self._status_size)
-        x_pos = int(self._surface.get_width() / 2 - font.size(text)[0] / 2)
-        y_pos = int(self._surface.get_height() / 2 - font.size(text)[1] / 2)
-        text_surface = font.render(text, True, pygame.Color("white"))
-        self._surface.blit(text_surface, (x_pos, y_pos))
+        # The status message is the focus of the screen
+        font = get_font(self._message_font_name, self._status_size)
+        status_surface = font.render(text, True, TEXT_COLOR)
+        y_pos = (self._height - status_surface.get_height()) // 2
+        self._blit_centered(status_surface, y_pos)
 
         if detail:
-            status_height = font.size(text)[1]
-            detail_font = pygame.font.SysFont(self._font_name, self._status_detail_size)
-            detail_x_pos = int(
-                self._surface.get_width() / 2 - detail_font.size(detail)[0] / 2
-            )
-            detail_y_pos = y_pos + status_height + int(self._status_detail_size / 2)
-            detail_surface = detail_font.render(detail, True, pygame.Color("white"))
-            self._surface.blit(detail_surface, (detail_x_pos, detail_y_pos))
+            y_pos += status_surface.get_height() + self._status_detail_size // 2
+            font = get_font(self._message_font_name, self._status_detail_size)
+            self._blit_centered(font.render(detail, True, MUTED_COLOR), y_pos)
 
 
 def update_display(
@@ -251,142 +355,102 @@ def show_status_screen(
     update_display(surface, status_screen_obj.surface)
 
 
-def get_prompt_surface(
-    prompt: str,
-    prompt_source: str,
+def _create_panel(width: int, height: int) -> pygame.Surface:
+    panel = pygame.Surface((width, height), pygame.SRCALPHA)
+    rect = panel.get_rect()
+    pygame.draw.rect(panel, PANEL_COLOR, rect, border_radius=PANEL_RADIUS)
+    pygame.draw.rect(
+        panel, PANEL_BORDER_COLOR, rect, width=1, border_radius=PANEL_RADIUS
+    )
+    return panel
+
+
+def get_text_panel(
+    label: str,
+    text: str,
     width: int,
-    height: int,
+    max_height: int,
     font_name: str,
     font_size: int,
-    margin_size: int = 10,
+    label_font_name: str,
+    footer: str | None = None,
 ) -> pygame.Surface:
-    prompt_surface = pygame.Surface((width, height))
-    prompt_surface.fill(pygame.Color("yellow"))
-
-    text_surface = pygame.Surface(
-        (width - (margin_size * 2), height - (margin_size * 2))
+    """
+    Build an overlay panel with a small label, word-wrapped text, and an
+    optional footer. The panel is as tall as its contents, and the text shrinks
+    if needed to stay within max_height.
+    """
+    label_font = get_font(label_font_name, LABEL_SIZE)
+    label_surface = render_spaced_text(
+        label_font, label.upper(), ACCENT_COLOR, LABEL_SPACING
     )
-    text_surface.fill(pygame.Color("black"))
+    footer_surface = label_font.render(footer, True, MUTED_COLOR) if footer else None
 
-    text_subsurface = pygame.Surface(
-        (width - (margin_size * 4), height - (margin_size * 4))
-    )
-    text_subsurface.fill(pygame.Color("black"))
+    gap = LABEL_SIZE
+    fixed_height = PANEL_PADDING * 2 + label_surface.get_height() + gap
+    if footer_surface:
+        fixed_height += gap + footer_surface.get_height()
 
-    prompt = "Prompt: " + prompt
-    prompt_source = "Source: " + prompt_source
+    while True:
+        font = get_font(font_name, font_size)
+        lines = wrap_text(font, text, width - PANEL_PADDING * 2)
+        height = fixed_height + len(lines) * font.get_linesize()
 
-    font = pygame.font.SysFont(font_name, font_size)
+        if height <= max_height or font_size <= 12:
+            break
 
-    prompt_words = prompt.split()
+        font_size -= 2
 
-    line = ""
-    y_pos = 0
+    panel = _create_panel(width, height)
 
-    total_height = 0
+    y_pos = PANEL_PADDING
+    panel.blit(label_surface, (PANEL_PADDING, y_pos))
+    y_pos += label_surface.get_height() + gap
 
-    for word in prompt_words:
-        previous_line = line
-        line += word + " "
+    for line in lines:
+        panel.blit(font.render(line, True, TEXT_COLOR), (PANEL_PADDING, y_pos))
+        y_pos += font.get_linesize()
 
-        line_width = font.size(line)[0]
-        line_height = font.size(line)[1]
+    if footer_surface:
+        panel.blit(footer_surface, (PANEL_PADDING, y_pos + gap))
 
-        if line_width > width - (margin_size * 8):
-            line_surface = font.render(previous_line, True, pygame.Color("white"))
-            logger.debug(f"Rendering word-wrapped prompt line: {previous_line}")
-            text_subsurface.blit(line_surface, (margin_size, y_pos))
-
-            line = word + " "
-            y_pos += line_height
-            total_height += line_height
-
-    # Render any remaining words
-    if line.strip():
-        line_surface = font.render(line, True, pygame.Color("white"))
-        logger.debug(f"Rendering prompt line: {line}")
-        text_subsurface.blit(line_surface, (margin_size, y_pos))
-        total_height += line_height
-
-    # Leave blank line before prompt source
-    y_pos += line_height * 2
-    total_height += line_height
-
-    line_surface = font.render(prompt_source, True, pygame.Color("white"))
-    total_height += line_height
-    logger.debug(f"Rendering prompt source line: {prompt_source}")
-    text_subsurface.blit(line_surface, (margin_size, y_pos))
-
-    text_surface.blit(
-        text_subsurface,
-        (margin_size, (text_subsurface.get_height() - total_height) // 2),
-    )
-
-    prompt_surface.blit(text_surface, (margin_size, margin_size))
-
-    return prompt_surface
+    return panel
 
 
-def get_emotional_state_surface(
-    emotional_state: str,
-    width: int,
-    height: int,
-    font_name: str,
-    font_size: int,
-    margin_size: int = 10,
+def get_qr_panel(
+    qr_surface: pygame.Surface, caption: str, font_name: str
 ) -> pygame.Surface:
-    surface = pygame.Surface((width, height))
-    surface.fill(pygame.Color("purple"))
+    """
+    Build an overlay panel with a QR code above a caption. The code itself is
+    left untouched, including its white quiet zone, so that it stays scannable.
+    """
+    font = get_font(font_name, CAPTION_SIZE)
+    caption_surface = font.render(caption, True, TEXT_COLOR)
+    gap = PANEL_PADDING // 2
 
-    text_surface = pygame.Surface(
-        (width - (margin_size * 2), height - (margin_size * 2))
-    )
-    text_surface.fill(pygame.Color("black"))
-
-    text_subsurface = pygame.Surface(
-        (width - (margin_size * 4), height - (margin_size * 4))
-    )
-    text_subsurface.fill(pygame.Color("black"))
-
-    header = "Current Emotional State:"
-    font = pygame.font.SysFont(font_name, font_size)
-
-    header_surface = font.render(header, True, pygame.Color("white"))
-    text_subsurface.blit(header_surface, (margin_size, margin_size))
-
-    y_pos = font.size(header)[1] * 2
-    total_height = y_pos
-
-    words = emotional_state.split()
-    line = ""
-
-    for word in words:
-        previous_line = line
-        line += word + " "
-
-        line_width = font.size(line)[0]
-        line_height = font.size(line)[1]
-
-        if line_width > width - (margin_size * 8):
-            line_surface = font.render(previous_line, True, pygame.Color("white"))
-            text_subsurface.blit(line_surface, (margin_size, y_pos))
-            line = word + " "
-            y_pos += line_height
-            total_height += line_height
-
-    if line.strip():
-        line_surface = font.render(line, True, pygame.Color("white"))
-        text_subsurface.blit(line_surface, (margin_size, y_pos))
-        total_height += font.size(line)[1]
-
-    text_surface.blit(
-        text_subsurface,
-        (margin_size, (text_subsurface.get_height() - total_height) // 2),
+    content_width = max(qr_surface.get_width(), caption_surface.get_width())
+    panel = _create_panel(
+        content_width + PANEL_PADDING * 2,
+        PANEL_PADDING * 2 + qr_surface.get_height() + gap + caption_surface.get_height(),
     )
 
-    surface.blit(text_surface, (margin_size, margin_size))
+    y_pos = PANEL_PADDING
+    for item in (qr_surface, caption_surface):
+        panel.blit(item, ((panel.get_width() - item.get_width()) // 2, y_pos))
+        y_pos += item.get_height() + gap
 
-    return surface
+    return panel
+
+
+def draw_overlay(display_surface: pygame.Surface, panel: pygame.Surface) -> None:
+    """
+    Dim whatever is on the display and draw the panel centered on top of it.
+    """
+    dimmer = pygame.Surface(display_surface.get_size(), pygame.SRCALPHA)
+    dimmer.fill(DIM_COLOR)
+    display_surface.blit(dimmer, (0, 0))
+    display_surface.blit(panel, panel.get_rect(center=display_surface.get_rect().center))
+    pygame.display.update()
 
 
 def get_debug_log_surface(
@@ -399,9 +463,9 @@ def get_debug_log_surface(
     line_spacing: int = 2,
 ) -> pygame.Surface:
     surface = pygame.Surface((width, height))
-    surface.fill(pygame.Color("black"))
+    surface.fill(BACKGROUND_COLOR)
 
-    font = pygame.font.SysFont(font_name, font_size)
+    font = get_font(font_name, font_size)
     line_height = font.size("A")[1] + line_spacing
 
     usable_height = height - (margin_size * 2)
@@ -417,7 +481,7 @@ def get_debug_log_surface(
 
     y_pos = margin_size
     for line in lines_to_show:
-        line_surface = font.render(line, True, pygame.Color("white"))
+        line_surface = font.render(line, True, TEXT_COLOR)
         surface.blit(line_surface, (margin_size, y_pos))
         y_pos += line_height
 
